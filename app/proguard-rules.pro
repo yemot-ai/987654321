@@ -1,0 +1,3 @@
+-keep class ai.onnxruntime.** { *; }
+-keep class com.yemot.offlinemusic.engine.NativeFeatureExtractor { *; }
+-keepattributes *Annotation*
