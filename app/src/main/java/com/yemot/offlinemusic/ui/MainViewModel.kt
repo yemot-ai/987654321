@@ -290,9 +290,10 @@ class MainViewModel @Inject constructor(
 
     fun createPlaylist(name: String) {
         if (name.isBlank()) return
+        val cleanName = name.trim()
         viewModelScope.launch {
-            playlistDao.createPlaylist(PlaylistEntity(name = name.trim(), accentHex = settings.value.accentColorHex))
-            _toastMessage.tryEmit("הפלייליסט "$name" נוצר")
+            playlistDao.createPlaylist(PlaylistEntity(name = cleanName, accentHex = settings.value.accentColorHex))
+            _toastMessage.tryEmit("הפלייליסט \"$cleanName\" נוצר")
         }
     }
 
@@ -317,7 +318,7 @@ class MainViewModel @Inject constructor(
             return
         }
         TranscriptionForegroundService.enqueueSong(context, song.id, highPriority = true)
-        _toastMessage.tryEmit("השיר "${song.title}" נוסף לראש תור התמלול")
+        _toastMessage.tryEmit("השיר \"${song.title}\" נוסף לראש תור התמלול")
     }
 
     fun transcribeEntireLibrary() {
@@ -359,7 +360,7 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             val result = modelProvider.importModelFromUri(uri, languageCode, licenseName)
             result.onSuccess {
-                _toastMessage.tryEmit("המודל "${it.displayName}" יובא בהצלחה!")
+                _toastMessage.tryEmit("המודל \"${it.displayName}\" יובא בהצלחה!")
             }.onFailure {
                 _toastMessage.tryEmit(it.localizedMessage ?: "שגיאה בייבוא המודל")
             }
@@ -381,7 +382,7 @@ class MainViewModel @Inject constructor(
         }
         viewModelScope.launch {
             val metaSongs = songDao.searchMetadata(query.trim())
-            val ftsSafe = query.trim().replace(""", "") + "*"
+            val ftsSafe = query.trim().replace("\"", "") + "*"
             val lyricMatches = runCatching { lyricsDao.searchInsideLyrics(ftsSafe) }.getOrDefault(emptyList())
             val songMap = allSongs.value.associateBy { it.id }
             val pairs = lyricMatches.mapNotNull { line -> songMap[line.songId]?.let { it to line } }
@@ -389,7 +390,6 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    // Settings mutations
     fun setAccentColor(hex: Long) = viewModelScope.launch { settingsRepository.setAccentColor(hex) }
     fun setBackgroundMode(mode: BackgroundMode) = viewModelScope.launch { settingsRepository.setBackgroundMode(mode) }
     fun setDynamicCoverColor(enabled: Boolean) = viewModelScope.launch { settingsRepository.setDynamicCoverColor(enabled) }
