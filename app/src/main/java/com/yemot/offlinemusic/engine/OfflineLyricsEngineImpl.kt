@@ -15,10 +15,6 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
-/**
- * Full 9-layer offline transcription pipeline implementation.
- * Zero network calls. Graceful error handling and immediate memory release after each track.
- */
 class OfflineLyricsEngineImpl(
     private val context: Context,
     private val modelProvider: ModelProvider,
@@ -37,7 +33,6 @@ class OfflineLyricsEngineImpl(
         val song = request.song
 
         try {
-            // Step 1: Check existing cached/edited lyrics unless forced
             if (!request.forceRetranscribe) {
                 val existing = lyricsDao.getLyricsForSong(song.id)
                 if (existing.isNotEmpty()) {
@@ -50,7 +45,6 @@ class OfflineLyricsEngineImpl(
                     )
                 }
 
-                // Check sidecar .lrc / .txt next to audio file
                 val sidecar = LyricsPostProcessor.findSidecarLyricsFile(song.filePath)
                 if (sidecar != null) {
                     val content = sidecar.readText()
@@ -72,13 +66,18 @@ class OfflineLyricsEngineImpl(
                     }
                     if (parsed.isNotEmpty()) {
                         lyricsDao.replaceLyrics(song.id, parsed)
-                        songDao.updateLyricsCompleted(song.id, LyricsStatus.READY.name, "auto", "sidecar_${sidecar.extension}", 1.0f)
+                        songDao.updateLyricsCompleted(
+                            song.id,
+                            LyricsStatus.READY.name,
+                            "auto",
+                            "sidecar_${sidecar.extension}",
+                            1.0f
+                        )
                         return@withContext TranscriptionOutcome.Success(parsed, "auto", "sidecar", 1.0f, "sidecar_lrc")
                     }
                 }
             }
 
-            // Step 2: Locate local ONNX model
             modelProvider.scanBundledAssetModels()
             val model = modelProvider.findBestModel(request.languageHint)
                 ?: return@withContext TranscriptionOutcome.MissingModel(
@@ -104,7 +103,6 @@ class OfflineLyricsEngineImpl(
             val collectedWords = mutableListOf<WordTimestamp>()
             val frontEnd = AudioFrontEnd(context)
 
-            // Step 3-6: Chunked Decode -> VAD -> NEON Log-Mel -> ONNX Inference
             frontEnd.decodeInChunks(
                 uri = Uri.parse(song.contentUri),
                 isCancelled = { cancelFlag.get() }
@@ -112,7 +110,6 @@ class OfflineLyricsEngineImpl(
                 if (cancelFlag.get()) return@decodeInChunks
                 val pct = (10 + (decodeFraction * 80).toInt()).coerceIn(10, 90)
                 updateProgress(song.id, "מנתח שירה ומתמלל מקטע...", pct, max(1, ((1f - decodeFraction) * 20).toInt()))
-                songDao.updateLyricsProgress(song.id, LyricsStatus.TRANSCRIBING.name, pct)
 
                 val vocalRegions = VoiceActivityDetector.detectVocalRegions(chunk.samples16kMono, chunk.startMs)
                 for (region in vocalRegions) {
@@ -122,7 +119,6 @@ class OfflineLyricsEngineImpl(
                     val numFrames = logMel.size / 80
                     if (numFrames <= 0) continue
 
-                    // Run ONNX Runtime inference on the extracted log-mel features
                     runCatching {
                         val (logits, shape) = runtime.runLogMelInference(logMel, numFrames)
                         val decodedWords = decodeModelOutputToWords(
@@ -141,7 +137,6 @@ class OfflineLyricsEngineImpl(
                 return@withContext TranscriptionOutcome.Cancelled
             }
 
-            // Step 7-9: Forced Alignment, Segmentation, Post-Processing & Room Save
             updateProgress(song.id, "מסנכרן ומיישר שורות...", 95, 1)
             val finalLines = LyricsPostProcessor.segmentWordsIntoLines(song.id, collectedWords)
             val avgConf = if (finalLines.isNotEmpty()) {
@@ -180,10 +175,6 @@ class OfflineLyricsEngineImpl(
         }
     }
 
-    /**
-     * Greedy CTC / token-logit decoder mapping argmax frame indices to timestamped tokens.
-     * Supports external vocab.txt placed alongside the .onnx model file.
-     */
     private fun decodeModelOutputToWords(
         logits: FloatArray,
         shape: LongArray,
@@ -212,7 +203,6 @@ class OfflineLyricsEngineImpl(
                 }
             }
             if (bestId != 0 && bestId != prevId) {
-                // Printable ASCII/Hebrew fallback mapping when external tokenizer json is absent
                 val ch = if (bestId in 32..126) bestId.toChar() else ' '
                 sb.append(ch)
                 confSum += (1f / (1f + kotlin.math.exp(-bestVal.coerceIn(-10f, 10f))))
@@ -221,7 +211,7 @@ class OfflineLyricsEngineImpl(
             prevId = bestId
         }
 
-        val words = sb.toString().trim().split(Regex("\s+")).filter { it.isNotBlank() }
+        val words = sb.toString().trim().split(' ', '\n', '\t').filter { it.isNotBlank() }
         if (words.isEmpty()) return emptyList()
 
         val avgConf = if (count > 0) confSum / count else 0.5f
