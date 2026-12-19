@@ -4,18 +4,12 @@ import com.yemot.offlinemusic.data.db.LyricLineEntity
 import java.io.File
 import java.util.Locale
 
-/**
- * Layers 6, 7 & 8: Decoder utilities, Forced Alignment & Line Segmentation,
- * Post-Processing (deduplication, RTL shaping, confidence filtering) & .lrc parser/exporter.
- */
 object LyricsPostProcessor {
 
     private val LRC_LINE_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?](.*)""")
     private val HEBREW_CHAR_REGEX = Regex("""[\u0590-\u05FF]""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
 
-    /**
-     * Groups word-level timestamps into readable lyric lines (3-8 words per line, split on breath pauses > 600ms).
-     */
     fun segmentWordsIntoLines(
         songId: Long,
         words: List<WordTimestamp>,
@@ -60,19 +54,15 @@ object LyricsPostProcessor {
         return lines
     }
 
-    /**
-     * Removes abnormal consecutive word repetitions (common ASR hallucination on music)
-     * and applies RTL mark for Hebrew lines.
-     */
     fun cleanHallucinationsAndFormat(raw: String): String {
-        val tokens = raw.trim().split(Regex("\s+")).filter { it.isNotBlank() }
+        val tokens = raw.trim().split(WHITESPACE_REGEX).filter { it.isNotBlank() }
         if (tokens.isEmpty()) return ""
         val deduped = mutableListOf<String>()
         var repeatCount = 0
         for (t in tokens) {
             if (deduped.isNotEmpty() && deduped.last().equals(t, ignoreCase = true)) {
                 repeatCount++
-                if (repeatCount >= 2) continue // drop 3rd+ consecutive identical hallucinated word
+                if (repeatCount >= 2) continue
             } else {
                 repeatCount = 0
             }
@@ -80,7 +70,7 @@ object LyricsPostProcessor {
         }
         val joined = deduped.joinToString(" ")
         return if (HEBREW_CHAR_REGEX.containsMatchIn(joined)) {
-            "‏$joined"
+            "\u200F$joined"
         } else {
             joined
         }
@@ -130,7 +120,7 @@ object LyricsPostProcessor {
             val min = totalSec / 60L
             val sec = totalSec % 60L
             val cs = (line.startMs % 1000L) / 10L
-            val cleanText = line.text.removePrefix("‏")
+            val cleanText = line.text.removePrefix("\u200F")
             sb.appendLine(String.format(Locale.US, "[%02d:%02d.%02d]%s", min, sec, cs, cleanText))
         }
         return sb.toString()
